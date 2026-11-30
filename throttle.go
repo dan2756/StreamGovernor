@@ -50,29 +50,39 @@ func newThrottler(cfg config, clock Clock, stdout, stderr io.Writer) *throttler 
 
 // Line handles one line of input, including its trailing newline.
 func (t *throttler) Line(line []byte) error {
-	if err := t.advance(); err != nil {
-		return err
-	}
+	// Closing the window may fail while writing its summary. Still account
+	// for this line: the summary goes to stderr, and skipping the line would
+	// drop it from both stdout and the totals.
+	err := t.advance()
 	t.seen++
 	if t.cfg.delay {
-		return t.enqueue(line)
+		if e := t.enqueue(line); err == nil {
+			err = e
+		}
+		return err
 	}
 	if t.bucket.Allow() {
 		t.lastDropped = nil
-		return t.deliver(line)
+		if e := t.deliver(line); err == nil {
+			err = e
+		}
+		return err
 	}
 	// Over the rate. With --sample every Kth such line still gets through;
 	// the count runs across windows so a steady overload samples steadily.
 	t.overRate++
 	if t.cfg.sample > 0 && t.overRate%t.cfg.sample == 0 {
 		t.lastDropped = nil
-		return t.deliver(line)
+		if e := t.deliver(line); err == nil {
+			err = e
+		}
+		return err
 	}
 	t.drop()
 	if t.cfg.keepLast {
 		t.lastDropped = line
 	}
-	return nil
+	return err
 }
 
 // enqueue adds a line to the --delay queue, making room by dropping the
@@ -152,14 +162,18 @@ func (t *throttler) Finish() error {
 }
 
 func (t *throttler) advance() error {
+	var err error
 	if elapsed := t.clock.Now().Sub(t.windowStart); elapsed >= t.cfg.period {
 		// Keep windows aligned to the start time even when a tick runs late.
 		t.windowStart = t.windowStart.Add(elapsed - elapsed%t.cfg.period)
-		if err := t.closeWindow(); err != nil {
-			return err
-		}
+		err = t.closeWindow()
 	}
-	return t.release()
+	// A failed summary must not skip lines that are already due. Those go
+	// to stdout, which may be fine when the summary writer is not.
+	if rerr := t.release(); err == nil {
+		err = rerr
+	}
+	return err
 }
 
 // closeWindow reports the drops of the window that just ended. With

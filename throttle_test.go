@@ -426,6 +426,59 @@ func TestFailedKeepLastWriteStaysInTheDropCount(t *testing.T) {
 	}
 }
 
+func TestLineSurvivesSummaryWriteError(t *testing.T) {
+	cfg, err := parseArgs([]string{"1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := newFakeClock()
+	var out bytes.Buffer
+	th := newThrottler(cfg, clock, &out, errWriter{errors.New("closed")})
+	if err := th.Line([]byte("a\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := th.Line([]byte("b\n")); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Minute)
+	// The minute earns a token and closes the window. The summary cannot
+	// be written; the line that arrived with it still has to go out.
+	err = th.Line([]byte("c\n"))
+	if err == nil || !strings.Contains(err.Error(), "closed") {
+		t.Fatalf("Line err = %v, want the summary write error", err)
+	}
+	if out.String() != "a\nc\n" {
+		t.Fatalf("stdout %q, want the line that passed after the failed summary", out.String())
+	}
+	if th.seen != 3 || th.dropped != 1 {
+		t.Fatalf("seen %d dropped %d, want 3 and 1", th.seen, th.dropped)
+	}
+}
+
+func TestDueLineSurvivesSummaryWriteError(t *testing.T) {
+	cfg, err := parseArgs([]string{"--delay", "1/s", "--buffer", "2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := newFakeClock()
+	var out bytes.Buffer
+	th := newThrottler(cfg, clock, &out, errWriter{errors.New("closed")})
+	for _, l := range []string{"a", "b", "c", "d"} {
+		if err := th.Line([]byte(l + "\n")); err != nil {
+			t.Fatalf("line %s: %v", l, err)
+		}
+	}
+	clock.Advance(time.Second)
+	err = th.Tick()
+	if err == nil || !strings.Contains(err.Error(), "closed") {
+		t.Fatalf("Tick err = %v, want the summary write error", err)
+	}
+	// a went out immediately, b was dropped to make room, c was due.
+	if out.String() != "a\nc\n" || th.Queued() != 1 || th.dropped != 1 {
+		t.Fatalf("out %q queued %d dropped %d", out.String(), th.Queued(), th.dropped)
+	}
+}
+
 func TestWindowSummaryWriteError(t *testing.T) {
 	cfg, err := parseArgs([]string{"1"})
 	if err != nil {
