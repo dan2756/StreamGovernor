@@ -545,6 +545,55 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func TestClosedStdoutExitsOnSIGPIPE(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "100000/s")
+	cmd.Env = append(os.Environ(), "THROTTLE_TEST_RUN_MAIN=1")
+	cmd.Stdin = strings.NewReader(numbered(100_000))
+	var errOut bytes.Buffer
+	cmd.Stderr = &errOut
+	stdout, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout = w
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	t.Cleanup(func() {
+		stdout.Close()
+		if cmd.Process != nil {
+			cmd.Process.Kill()
+		}
+	})
+	stdout.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buf := make([]byte, 64)
+	if _, err := stdout.Read(buf); err != nil {
+		t.Fatal(err)
+	}
+	if err := stdout.Close(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("exit %v, want SIGPIPE; stderr %q", err, errOut.String())
+		}
+		ws, ok := ee.Sys().(syscall.WaitStatus)
+		if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGPIPE {
+			t.Fatalf("status %v, want SIGPIPE; stderr %q", ee.Sys(), errOut.String())
+		}
+		if errOut.Len() != 0 {
+			t.Fatalf("stderr %q, want a quiet exit", errOut.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for SIGPIPE")
+	}
+}
+
 func TestSecondSignalKillsWhileOutputBlocked(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "1000000/s")
 	cmd.Env = append(os.Environ(), "THROTTLE_TEST_RUN_MAIN=1")
