@@ -68,6 +68,10 @@ func TestParseArgsErrors(t *testing.T) {
 		{[]string{"30", "--sample", "1"}, "--sample must be at least 2"},
 		{[]string{"30", "--sample", "0"}, "--sample must be at least 2"},
 		{[]string{"30", "--delay", "--sample", "4"}, "--sample can't be used with --delay"},
+		{[]string{"-5"}, "count must be a positive integer"},
+		{[]string{"-5/s"}, "count must be a positive integer"},
+		{[]string{"30", "-5"}, `unexpected argument "-5"`},
+		{[]string{"--burst", "-3", "10"}, "--burst must be at least 1"},
 	}
 	for _, tt := range tests {
 		_, err := parseArgs(tt.args)

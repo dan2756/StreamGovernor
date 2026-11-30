@@ -124,6 +124,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, stop <-chan o
 	return 0
 }
 
+// looksLikeNegative reports whether s is a token such as "-5" or "-5/s".
+// The flag package would treat it as a flag name.
+func looksLikeNegative(s string) bool {
+	return len(s) > 1 && s[0] == '-' && s[1] >= '0' && s[1] <= '9'
+}
+
 // signalStatus is the shell's exit status for a process ended by sig.
 func signalStatus(sig os.Signal) int {
 	if s, ok := sig.(syscall.Signal); ok {
@@ -155,8 +161,15 @@ func parseArgs(args []string) (config, error) {
 
 	// The flag package stops at the first non-flag argument, so peel off
 	// positionals one at a time and keep parsing what follows them.
+	// A negative number is a rate, not a flag: -5 would otherwise be
+	// reported as an unknown flag instead of an invalid rate.
 	var positional []string
 	for {
+		if len(args) > 0 && looksLikeNegative(args[0]) {
+			positional = append(positional, args[0])
+			args = args[1:]
+			continue
+		}
 		if err := fs.Parse(args); err != nil {
 			return cfg, err
 		}
