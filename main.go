@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -130,6 +131,30 @@ func looksLikeNegative(s string) bool {
 	return len(s) > 1 && s[0] == '-' && s[1] >= '0' && s[1] <= '9'
 }
 
+// flagTakesValue reports whether arg is a flag that consumes the next
+// argument as its value. Bool flags and flags written as --name=value do
+// not. Unknown flags do not either; Parse reports those itself.
+func flagTakesValue(fs *flag.FlagSet, arg string) bool {
+	name := arg
+	switch {
+	case strings.HasPrefix(name, "--"):
+		name = name[2:]
+	case strings.HasPrefix(name, "-"):
+		name = name[1:]
+	default:
+		return false
+	}
+	if name == "" || strings.Contains(name, "=") {
+		return false
+	}
+	f := fs.Lookup(name)
+	if f == nil {
+		return false
+	}
+	bf, ok := f.Value.(interface{ IsBoolFlag() bool })
+	return !ok || !bf.IsBoolFlag()
+}
+
 // signalStatus is the shell's exit status for a process ended by sig.
 func signalStatus(sig os.Signal) int {
 	if s, ok := sig.(syscall.Signal); ok {
@@ -162,7 +187,9 @@ func parseArgs(args []string) (config, error) {
 	// The flag package stops at the first non-flag argument, so peel off
 	// positionals one at a time and keep parsing what follows them.
 	// A negative number is a rate, not a flag: -5 would otherwise be
-	// reported as an unknown flag instead of an invalid rate.
+	// reported as an unknown flag instead of an invalid rate. That is
+	// also true of one that follows flags, unless it is the value of the
+	// flag before it (--burst -3 is a burst, --delay -5 is a rate).
 	var positional []string
 	for {
 		if len(args) > 0 && looksLikeNegative(args[0]) {
@@ -170,15 +197,31 @@ func parseArgs(args []string) (config, error) {
 			args = args[1:]
 			continue
 		}
-		if err := fs.Parse(args); err != nil {
+		end := len(args)
+		needValue := false
+		for i, a := range args {
+			if needValue {
+				needValue = false
+				continue
+			}
+			if a == "--" {
+				break
+			}
+			if looksLikeNegative(a) {
+				end = i
+				break
+			}
+			needValue = flagTakesValue(fs, a)
+		}
+		if err := fs.Parse(args[:end]); err != nil {
 			return cfg, err
 		}
-		args = fs.Args()
-		if len(args) == 0 {
+		rest := append(append([]string{}, fs.Args()...), args[end:]...)
+		if len(rest) == 0 {
 			break
 		}
-		positional = append(positional, args[0])
-		args = args[1:]
+		positional = append(positional, rest[0])
+		args = rest[1:]
 	}
 	if cfg.showVersion {
 		return cfg, nil
