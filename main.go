@@ -252,7 +252,13 @@ func parseArgs(args []string) (config, error) {
 		period = time.Minute
 	}
 	if period/time.Duration(count) == 0 {
-		return cfg, fmt.Errorf("rate %q is too fast", positional[0])
+		// A bare count gets its period from --per, so quote the rate the
+		// check actually rejected, not just the count.
+		rate := positional[0]
+		if !strings.Contains(rate, "/") {
+			rate = fmt.Sprintf("%s/%s", rate, formatDuration(period))
+		}
+		return cfg, fmt.Errorf("rate %q is too fast", rate)
 	}
 	cfg.count, cfg.period = count, period
 
