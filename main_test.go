@@ -463,6 +463,47 @@ func TestInterruptCountsDroppedPartialLine(t *testing.T) {
 	}
 }
 
+// TestInterruptDelayDiscardsPartialLine checks that a partial line already
+// read in --delay mode is not written on interrupt. It is still queued, so
+// it is discarded with the queue and counted as dropped.
+func TestInterruptDelayDiscardsPartialLine(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(); w.Close() })
+	if _, err := w.Write([]byte("a\nwor")); err != nil {
+		t.Fatal(err)
+	}
+	out := newReadyBuf("a\n")
+	var errOut bytes.Buffer
+	stop := make(chan os.Signal, 1)
+	done := make(chan int, 1)
+	go func() {
+		done <- run([]string{"--delay", "1/h"}, r, out, &errOut, stop)
+	}()
+	select {
+	case <-out.ready:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the first line")
+	}
+	stop <- syscall.SIGINT
+	select {
+	case code := <-done:
+		if code != 130 {
+			t.Fatalf("exit %d, want 130; stderr %q", code, errOut.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("interrupt hung")
+	}
+	if got := out.String(); got != "a\n" {
+		t.Fatalf("stdout %q, want the queued partial line discarded", got)
+	}
+	if m := totalRE.FindStringSubmatch(errOut.String()); m == nil || m[1] != "1" || m[2] != "2" {
+		t.Fatalf("stderr %q, want 1 of 2 dropped", errOut.String())
+	}
+}
+
 type blockingThenData struct {
 	entered chan struct{}
 	release chan struct{}
