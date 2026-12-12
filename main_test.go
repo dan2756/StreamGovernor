@@ -72,6 +72,13 @@ func TestParseArgsErrors(t *testing.T) {
 		{[]string{"-5/s"}, "count must be a positive integer"},
 		{[]string{"30", "-5"}, `unexpected argument "-5"`},
 		{[]string{"--burst", "-3", "10"}, "--burst must be at least 1"},
+		{[]string{"--delay", "-5"}, "count must be a positive integer"},
+		{[]string{"--keep-last", "-5/s"}, "count must be a positive integer"},
+		{[]string{"--summary=stdout", "-2"}, "count must be a positive integer"},
+		{[]string{"--no-summary", "-1/m"}, "count must be a positive integer"},
+		{[]string{"--sample", "3", "-9"}, "count must be a positive integer"},
+		{[]string{"30", "--delay", "-5"}, `unexpected argument "-5"`},
+		{[]string{"-keep-last", "-3/s"}, "count must be a positive integer"},
 	}
 	for _, tt := range tests {
 		_, err := parseArgs(tt.args)
@@ -92,6 +99,12 @@ func TestParseArgsHelpAndVersion(t *testing.T) {
 	cfg, err := parseArgs([]string{"--version"})
 	if err != nil || !cfg.showVersion {
 		t.Errorf("--version: got %+v, %v", cfg, err)
+	}
+	// A negative token after --version is a rate, not an unknown flag,
+	// and version still wins.
+	cfg, err = parseArgs([]string{"--version", "-5"})
+	if err != nil || !cfg.showVersion {
+		t.Errorf("--version -5: got %+v, %v", cfg, err)
 	}
 }
 
