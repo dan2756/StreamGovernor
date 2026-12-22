@@ -190,6 +190,8 @@ func parseArgs(args []string) (config, error) {
 	// reported as an unknown flag instead of an invalid rate. That is
 	// also true of one that follows flags, unless it is the value of the
 	// flag before it (--burst -3 is a burst, --delay -5 is a rate).
+	// "--" ends flag parsing: every token after it is positional, even
+	// when the rate itself comes after the "--".
 	var positional []string
 	for {
 		if len(args) > 0 && looksLikeNegative(args[0]) {
@@ -198,6 +200,7 @@ func parseArgs(args []string) (config, error) {
 			continue
 		}
 		end := len(args)
+		dash := -1
 		needValue := false
 		for i, a := range args {
 			if needValue {
@@ -205,6 +208,8 @@ func parseArgs(args []string) (config, error) {
 				continue
 			}
 			if a == "--" {
+				dash = i
+				end = i
 				break
 			}
 			if looksLikeNegative(a) {
@@ -215,6 +220,11 @@ func parseArgs(args []string) (config, error) {
 		}
 		if err := fs.Parse(args[:end]); err != nil {
 			return cfg, err
+		}
+		if dash >= 0 {
+			positional = append(positional, fs.Args()...)
+			positional = append(positional, args[dash+1:]...)
+			break
 		}
 		rest := append(append([]string{}, fs.Args()...), args[end:]...)
 		if len(rest) == 0 {

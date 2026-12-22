@@ -35,6 +35,9 @@ func TestParseArgs(t *testing.T) {
 		{[]string{"--delay", "10/s"}, 10, time.Second, 1},
 		{[]string{"5/s", "--sample", "10", "--keep-last"}, 5, time.Second, 5},
 		{[]string{"--delay", "10/s", "--burst", "4", "--buffer", "0"}, 10, time.Second, 4},
+		{[]string{"--", "5/s"}, 5, time.Second, 5},
+		{[]string{"--burst", "1", "--", "2"}, 2, time.Minute, 1},
+		{[]string{"--per", "10s", "--", "100"}, 100, 10 * time.Second, 100},
 	}
 	for _, tt := range tests {
 		cfg, err := parseArgs(tt.args)
@@ -81,6 +84,10 @@ func TestParseArgsErrors(t *testing.T) {
 		{[]string{"--sample", "3", "-9"}, "count must be a positive integer"},
 		{[]string{"30", "--delay", "-5"}, `unexpected argument "-5"`},
 		{[]string{"-keep-last", "-3/s"}, "count must be a positive integer"},
+		{[]string{"--", "2", "--burst", "1"}, `unexpected argument "--burst"`},
+		{[]string{"2", "--", "--no-summary"}, `unexpected argument "--no-summary"`},
+		{[]string{"--", "--help"}, "count must be a positive integer"},
+		{[]string{"--burst", "1", "--", "2", "--no-summary"}, `unexpected argument "--no-summary"`},
 	}
 	for _, tt := range tests {
 		_, err := parseArgs(tt.args)
