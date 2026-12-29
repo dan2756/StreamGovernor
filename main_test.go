@@ -430,6 +430,91 @@ func TestInterruptEmitsPartialLineAlreadyRead(t *testing.T) {
 	}
 }
 
+// TestInterruptOnInheritedPipeEmitsPartialLine is the real CLI path: stdin is
+// an inherited pipe, which does not support read deadlines. A partial line
+// already read still has to be written on SIGINT.
+func TestInterruptOnInheritedPipeEmitsPartialLine(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "1000/s", "--no-summary")
+	cmd.Env = append(os.Environ(), "THROTTLE_TEST_RUN_MAIN=1")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errOut bytes.Buffer
+	cmd.Stderr = &errOut
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		stdin.Close()
+		if cmd.Process != nil {
+			cmd.Process.Kill()
+		}
+	})
+	if _, err := stdin.Write([]byte("hello\nwor")); err != nil {
+		t.Fatal(err)
+	}
+	type readResult struct {
+		b   []byte
+		err error
+	}
+	first := make(chan readResult, 1)
+	go func() {
+		buf := make([]byte, 64)
+		n, err := stdout.Read(buf)
+		first <- readResult{append([]byte(nil), buf[:n]...), err}
+	}()
+	var gotFirst []byte
+	select {
+	case res := <-first:
+		if res.err != nil {
+			t.Fatalf("reading first line: %v", res.err)
+		}
+		gotFirst = res.b
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the complete line")
+	}
+	if string(gotFirst) != "hello\n" {
+		t.Fatalf("first stdout %q, want hello", gotFirst)
+	}
+	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	restCh := make(chan readResult, 1)
+	go func() {
+		rest, err := io.ReadAll(stdout)
+		restCh <- readResult{rest, err}
+	}()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var rest []byte
+	select {
+	case res := <-restCh:
+		if res.err != nil {
+			t.Fatalf("reading after interrupt: %v; stderr %q", res.err, errOut.String())
+		}
+		rest = res.b
+	case <-time.After(2 * time.Second):
+		t.Fatal("interrupt on an inherited stdin pipe hung")
+	}
+	select {
+	case err := <-done:
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != 130 {
+			t.Fatalf("exit %v, want 130; stderr %q", err, errOut.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for exit after interrupt")
+	}
+	if got := string(gotFirst) + string(rest); got != "hello\nwor\n" {
+		t.Fatalf("stdout %q, want the partial line written with a newline", got)
+	}
+}
+
 // TestInterruptCountsDroppedPartialLine checks that a partial line which
 // does not pass the rate still shows up in the total, instead of vanishing.
 func TestInterruptCountsDroppedPartialLine(t *testing.T) {
