@@ -44,6 +44,8 @@ Flags:
   -h, --help      show this help
   --version       print the version and exit
 
+Flags may appear before or after RATE. "--" ends flag parsing.
+
 Examples:
   tail -f app.log | throttle 30
   journalctl -f | throttle 5/s --keep-last
