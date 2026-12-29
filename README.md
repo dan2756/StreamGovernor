@@ -57,8 +57,10 @@ duration (`1h30m`).
 | `-h`, `--help`   | Show help.                                                      |
 | `--version`      | Print the version.                                              |
 
-Flags can go before or after the rate. `--keep-last` and `--sample` apply
-only to the default drop mode and can't be combined with `--delay`.
+Flags can go before or after the rate. `--` ends flag parsing, so every
+token after it is taken as a positional argument. `--keep-last` and
+`--sample` apply only to the default drop mode and can't be combined
+with `--delay`.
 
 ### How the limit works
 
