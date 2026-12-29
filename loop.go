@@ -35,10 +35,16 @@ func readLines(r io.Reader) *lineSource {
 		flushReq: make(chan struct{}),
 		state:    make(chan struct{}),
 	}
-	if d, ok := r.(interface{ SetReadDeadline(time.Time) error }); ok {
+	pr, owned := pollableReader(r)
+	if d, ok := pr.(interface{ SetReadDeadline(time.Time) error }); ok {
 		s.deadline = d
 	}
-	go s.read(r)
+	go func() {
+		if owned != nil {
+			defer owned.Close()
+		}
+		s.read(pr)
+	}()
 	return s
 }
 
